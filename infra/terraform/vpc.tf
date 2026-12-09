@@ -2,7 +2,7 @@
 # Subnet tags are required so EKS/ELB know where to place load balancers.
 module "vpc" {
   source  = "terraform-aws-modules/vpc/aws"
-  version = "~> 5.8"
+  version = "5.21.0"
 
   name = "${var.project}-vpc"
   cidr = var.vpc_cidr
@@ -14,6 +14,15 @@ module "vpc" {
   enable_nat_gateway   = true
   single_nat_gateway   = true
   enable_dns_hostnames = true
+
+  manage_default_security_group                   = true
+  default_security_group_ingress                  = []
+  default_security_group_egress                   = []
+  enable_flow_log                                 = true
+  flow_log_traffic_type                           = "REJECT"
+  create_flow_log_cloudwatch_iam_role             = true
+  create_flow_log_cloudwatch_log_group            = true
+  flow_log_cloudwatch_log_group_retention_in_days = 30
 
   public_subnet_tags = {
     "kubernetes.io/role/elb"                    = "1"

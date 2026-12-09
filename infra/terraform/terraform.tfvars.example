@@ -9,4 +9,7 @@ node_desired_size   = 2
 node_min_size       = 2
 node_max_size       = 3
 
-ci_user_name = "rdicidr-ci"
+admin_role_arn    = "arn:aws:iam::123456789012:role/EksAdmin"
+# Replace with the private subnet(s) of your runners/VPN clients.
+private_api_cidrs = ["10.0.1.0/24"]
+public_api_cidrs  = []

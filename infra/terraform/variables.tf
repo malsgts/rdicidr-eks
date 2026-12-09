@@ -52,10 +52,33 @@ variable "node_max_size" {
   default     = 3
 }
 
-variable "ci_user_name" {
-  description = "IAM user GitHub Actions uses to push to ECR and deploy to EKS."
+variable "admin_role_arn" {
+  description = "Existing IAM role for human cluster administration."
   type        = string
-  default     = "rdicidr-ci"
+  validation {
+    condition     = can(regex("^arn:aws:iam::[0-9]{12}:role/.+$", var.admin_role_arn))
+    error_message = "Provide an IAM role ARN, including its path if applicable."
+  }
+}
+
+variable "public_api_cidrs" {
+  description = "Optional fixed public egress ranges for trusted API clients. Empty disables the public endpoint."
+  type        = list(string)
+  default     = []
+  validation {
+    condition     = alltrue([for cidr in var.public_api_cidrs : can(cidrnetmask(cidr)) && try(tonumber(split("/", cidr)[1]) >= 16, false)])
+    error_message = "Use trusted IPv4 client networks of /16 or narrower."
+  }
+}
+
+variable "private_api_cidrs" {
+  description = "Private source networks for runners and administrators with VPC connectivity."
+  type        = list(string)
+  default     = []
+  validation {
+    condition     = alltrue([for cidr in var.private_api_cidrs : can(cidrnetmask(cidr)) && try(tonumber(split("/", cidr)[1]) >= 16, false)])
+    error_message = "Use trusted IPv4 client networks of /16 or narrower."
+  }
 }
 
 variable "tags" {

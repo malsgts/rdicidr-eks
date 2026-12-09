@@ -1,0 +1,24 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: release
+  namespace: rdicidr
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [rdicidr]
+    verbs: [get, list, watch, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: release
+  namespace: rdicidr
+subjects:
+  - kind: Group
+    name: rdicidr-deployers
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: release
+  apiGroup: rbac.authorization.k8s.io

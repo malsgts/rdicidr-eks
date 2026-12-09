@@ -1,16 +1,40 @@
-# IAM user GitHub Actions uses to push images and deploy. Its Kubernetes
-# permissions come from the EKS access entry in eks.tf; this policy only grants
-# the AWS-API actions needed to (a) push to ECR and (b) fetch the kubeconfig.
-resource "aws_iam_user" "ci" {
-  name = var.ci_user_name
-  tags = var.tags
+# Reuse the account's GitHub OIDC provider (shared with other repositories).
+data "aws_iam_openid_connect_provider" "github" {
+  url = "https://token.actions.githubusercontent.com"
 }
 
-resource "aws_iam_access_key" "ci" {
-  user = aws_iam_user.ci.name
+locals {
+  github_environments = { build = "rdicidr-build", deploy = "rdicidr-deploy" }
 }
 
-data "aws_iam_policy_document" "ci" {
+data "aws_iam_policy_document" "trust" {
+  for_each = local.github_environments
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [data.aws_iam_openid_connect_provider.github.arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["repo:malsgts/rdicidr-eks:environment:${each.value}"]
+    }
+  }
+}
+
+resource "aws_iam_role" "github" {
+  for_each           = local.github_environments
+  name               = "${var.project}-github-${each.key}"
+  assume_role_policy = data.aws_iam_policy_document.trust[each.key].json
+}
+
+data "aws_iam_policy_document" "build" {
   # ECR auth token is account-wide and cannot be scoped to a repository.
   statement {
     sid       = "EcrAuth"
@@ -35,22 +59,21 @@ data "aws_iam_policy_document" "ci" {
     resources = [aws_ecr_repository.app.arn]
   }
 
-  # Needed for `aws eks update-kubeconfig`; kubectl authz is handled by the
-  # EKS access entry, not IAM.
+}
+
+data "aws_iam_policy_document" "deploy" {
   statement {
-    sid       = "EksDescribe"
-    effect    = "Allow"
     actions   = ["eks:DescribeCluster"]
     resources = [module.eks.cluster_arn]
   }
 }
 
-resource "aws_iam_policy" "ci" {
-  name   = "${var.ci_user_name}-deploy"
-  policy = data.aws_iam_policy_document.ci.json
+resource "aws_iam_role_policy" "build" {
+  role   = aws_iam_role.github["build"].id
+  policy = data.aws_iam_policy_document.build.json
 }
 
-resource "aws_iam_user_policy_attachment" "ci" {
-  user       = aws_iam_user.ci.name
-  policy_arn = aws_iam_policy.ci.arn
+resource "aws_iam_role_policy" "deploy" {
+  role   = aws_iam_role.github["deploy"].id
+  policy = data.aws_iam_policy_document.deploy.json
 }

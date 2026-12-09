@@ -2,6 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: rdicidr
+  namespace: rdicidr
   labels:
     app: rdicidr
 spec:
@@ -14,19 +15,39 @@ spec:
       labels:
         app: rdicidr
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        # EKS VPC CNI requires matching Service and container ports. Nginx serves
+        # HTTP on 443 behind ELB TLS termination, without CAP_NET_BIND_SERVICE.
+        sysctls:
+          - name: net.ipv4.ip_unprivileged_port_start
+            value: "443"
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
       containers:
         - name: rdicidr
-          # IMAGE_PLACEHOLDER is substituted by the CD workflow with the pushed
-          # ECR image, e.g. <acct>.dkr.ecr.us-east-1.amazonaws.com/rdicidr:<sha>.
-          # For manual deploys, sed-replace it (see DEPLOY-RUNBOOK.md).
+          # Release workflow substitutes the scanned ECR digest.
           image: IMAGE_PLACEHOLDER
-          # Always: the deploy pushes a new image under the same tag stream, so
-          # nodes must re-pull instead of reusing a cached layer (fixes the
-          # "stale image" FIXME).
           imagePullPolicy: Always
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           ports:
-            # nginx (see Dockerfile / nginx.conf) listens on 80, not 3000.
-            - containerPort: 80
+            - name: web
+              containerPort: 443
           resources:
             # Right-sized for a static nginx site. The original 4 CPU / 4Gi
             # request could not be scheduled on normal worker nodes.
@@ -39,13 +60,13 @@ spec:
           livenessProbe:
             httpGet:
               path: /health
-              port: 80
+              port: web
             initialDelaySeconds: 10
             periodSeconds: 10
             failureThreshold: 3
           readinessProbe:
             httpGet:
               path: /health
-              port: 80
+              port: web
             initialDelaySeconds: 5
             periodSeconds: 10

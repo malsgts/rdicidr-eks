@@ -16,14 +16,10 @@ output "update_kubeconfig_command" {
   value       = "aws eks update-kubeconfig --name ${module.eks.cluster_name} --region ${var.region}"
 }
 
-# ---- GitHub Actions secrets (mark the workflow secrets from these) ----
-output "ci_aws_access_key_id" {
-  description = "Set as GitHub secret AWS_ACCESS_KEY_ID."
-  value       = aws_iam_access_key.ci.id
+output "github_role_arns" {
+  value = { for name, role in aws_iam_role.github : name => role.arn }
 }
 
-output "ci_aws_secret_access_key" {
-  description = "Set as GitHub secret AWS_SECRET_ACCESS_KEY."
-  value       = aws_iam_access_key.ci.secret
-  sensitive   = true
+output "vpc_cidr" {
+  value = module.vpc.vpc_cidr_block
 }
