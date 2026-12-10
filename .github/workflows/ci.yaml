@@ -8,6 +8,7 @@ permissions:
   contents: read
 jobs:
   test:
+    name: Application verification
     runs-on: ubuntu-latest
     defaults:
       run:
