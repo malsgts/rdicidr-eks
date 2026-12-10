@@ -11,7 +11,8 @@
     "start": "vite --port 3000",
     "build": "vite build",
     "test": "vitest run",
-    "lint": "oxlint --react-plugin --vitest-plugin src"
+    "lint": "oxlint --react-plugin --vitest-plugin src",
+    "prettier": "prettier --check ./src/"
   },
   "browserslist": {
     "production": [
@@ -29,12 +30,13 @@
     "node": "24.x"
   },
   "devDependencies": {
-    "@testing-library/react": "^12.1.5",
     "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^12.1.5",
     "@vitejs/plugin-react": "^6.3.1",
-    "vite": "^8.4.2",
-    "vitest": "^5.1.2",
     "jsdom": "^31.0.1",
-    "oxlint": "^1.97.0"
+    "oxlint": "^1.97.0",
+    "prettier": "^3.10.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
   }
 }
