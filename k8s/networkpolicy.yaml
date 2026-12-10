@@ -1,0 +1,30 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  namespace: rdicidr
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  namespace: rdicidr
+  name: rdicidr-http
+spec:
+  podSelector:
+    matchLabels:
+      app: rdicidr
+  policyTypes:
+    - Ingress
+  ingress:
+    # Classic ELB backends and worker nodes use VPC addresses.
+    - from:
+        - ipBlock:
+            cidr: VPC_CIDR
+      ports:
+        - protocol: TCP
+          port: 443

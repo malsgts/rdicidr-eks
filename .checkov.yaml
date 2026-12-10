@@ -1,0 +1,18 @@
+directory: [.]
+framework: [terraform, kubernetes, dockerfile]
+skip-download: true
+compact: true
+quiet: true
+skip-path: ['\.terraform/']
+skip-check:
+  # ECR uses its original AES-256 encryption. Changing keys would replace the repository.
+  - CKV_AWS_136
+  # Both registry modules use exact release versions.
+  - CKV_TF_1
+  # Preserve the existing development subnets and availability zone selection.
+  - CKV_AWS_394
+  # The release workflow substitutes the scanned and attested digest before applying the Deployment.
+  - CKV_K8S_14
+  - CKV_K8S_43
+  # Kubelet performs HTTP readiness and liveness probes.
+  - CKV_DOCKER_2

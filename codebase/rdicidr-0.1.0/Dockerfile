@@ -1,16 +1,13 @@
-FROM node:15-alpine as builder
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS builder
 WORKDIR /app
-# node-sass@5 has no prebuilt binary for Alpine/musl, so it compiles from
-# source during install — which needs python3, make and a C++ toolchain.
-RUN apk add --no-cache python3 make g++
-COPY package.json package-lock.json ./
-RUN npm ci
+COPY package.json package-lock.json .npmrc ./
+RUN npm ci --ignore-scripts
 COPY . .
 RUN npm run build
 
-FROM nginx:1.21-alpine
-WORKDIR /usr/share/nginx/html
-COPY --from=builder /app/build .
-COPY nginx.conf /etc/nginx/conf.d/default.conf
-EXPOSE 80
+FROM cgr.dev/chainguard/nginx@sha256:faf8c04a996ab78cbdb2a94afbf5ab8c7c3eeaba04a250bf6cd32ddcc4576af5
+COPY --from=builder /app/build/ /usr/share/nginx/html/
+COPY nginx.conf /etc/nginx/nginx.conf
+USER 65532:65532
+EXPOSE 443
 ENTRYPOINT ["nginx", "-g", "daemon off;"]

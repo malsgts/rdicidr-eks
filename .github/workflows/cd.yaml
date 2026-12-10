@@ -1,55 +1,97 @@
 name: CD Deploy to EKS
-
-# Runs after code lands on main (e.g. merging the passing CI PR) or on demand.
-# Builds the image, pushes to ECR, and rolls it out to the EKS cluster.
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
-
+permissions:
+  contents: read
+concurrency:
+  group: rdicidr-release
+  cancel-in-progress: false
 env:
-  AWS_REGION: us-east-1
-  ECR_REPOSITORY: rdicidr
-  EKS_CLUSTER: rdicidr-eks
-
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+  ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'rdicidr' }}
+  EKS_CLUSTER: ${{ vars.EKS_CLUSTER || 'rdicidr-eks' }}
 jobs:
-  deploy:
+  ci:
+    if: github.ref == 'refs/heads/main' && vars.AWS_DEPLOYMENT_ENABLED == 'true'
+    uses: ./.github/workflows/ci.yaml
+  security:
+    if: github.ref == 'refs/heads/main' && vars.AWS_DEPLOYMENT_ENABLED == 'true'
+    uses: ./.github/workflows/security.yml
+  publish:
+    needs: [ci, security]
     runs-on: ubuntu-latest
+    environment: rdicidr-build
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
     steps:
-      - uses: actions/checkout@v3
-
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          persist-credentials: false
+      - run: docker build -t rdicidr:release codebase/rdicidr-0.1.0
+      - uses: ./.github/actions/image-report
+        with:
+          image: rdicidr:release
+          artifact: release-image-report
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ vars.AWS_BUILD_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
-
-      - name: Log in to Amazon ECR
-        id: login-ecr
-        uses: aws-actions/amazon-ecr-login@v2
-
-      - name: Build and push image
-        env:
-          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-          IMAGE_TAG: ${{ github.sha }}
+      - name: Push the scanned image
+        id: publish
         run: |
-          IMAGE="$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
-          docker build -t "$IMAGE" -t "$REGISTRY/$ECR_REPOSITORY:latest" codebase/rdicidr-0.1.0
-          docker push "$IMAGE"
-          docker push "$REGISTRY/$ECR_REPOSITORY:latest"
-          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
-
-      - name: Install kubectl
-        uses: azure/setup-kubectl@v4
+          registry="$(aws sts get-caller-identity --query Account --output text).dkr.ecr.$AWS_REGION.amazonaws.com"
+          repo="$registry/$ECR_REPOSITORY"
+          image="$repo:$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+          docker tag rdicidr:release "$image"
+          digest="$(docker push "$image" | tee /dev/stderr | sed -n 's/.*digest: \(sha256:[a-f0-9]\{64\}\).*/\1/p')"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          {
+            echo "image=$repo@$digest"
+            echo "repo=$repo"
+            echo "digest=$digest"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with:
-          version: 'v1.34.0'
-
-      - name: Deploy to EKS
+          subject-name: ${{ steps.publish.outputs.repo }}
+          subject-digest: ${{ steps.publish.outputs.digest }}
+          sbom-path: ${{ runner.temp }}/rdicidr.spdx.json
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.publish.outputs.repo }}
+          subject-digest: ${{ steps.publish.outputs.digest }}
+  deploy:
+    needs: publish
+    environment: rdicidr-deploy
+    # Dedicated Linux runner with connectivity to the private API endpoint.
+    runs-on: ${{ vars.EKS_RUNNER_LABEL || 'rdicidr-eks-deploy' }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-kubectl@776406bce94f63e41d621b960d78ee25c8b76ede # v4
+        with:
+          version: v1.34.0
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Roll out the attested digest
+        env:
+          IMAGE: ${{ needs.publish.outputs.image }}
         run: |
+          kubeconfig_dir="$(mktemp -d)"
+          export KUBECONFIG="$kubeconfig_dir/config"
+          trap 'rm -f "$KUBECONFIG"; rmdir "$kubeconfig_dir"' EXIT
           aws eks update-kubeconfig --name "$EKS_CLUSTER" --region "$AWS_REGION"
-          sed "s|IMAGE_PLACEHOLDER|$IMAGE|g" k8s/deployment.yaml | kubectl apply -f -
-          kubectl apply -f k8s/service.yaml
-          kubectl rollout status deployment/rdicidr --timeout=180s
-          kubectl get svc rdicidr-service -o wide
+          sed "s|IMAGE_PLACEHOLDER|$IMAGE|" k8s/deployment.yaml | kubectl apply --server-side --field-manager=rdicidr-release -f -
+          kubectl -n rdicidr rollout status deployment/rdicidr --timeout=180s
