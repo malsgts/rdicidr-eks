@@ -22,6 +22,7 @@ jobs:
           node-version-file: codebase/rdicidr-0.1.0/.nvmrc
           package-manager-cache: false
       - run: npm ci --ignore-scripts
+      - run: npm audit --audit-level=high
       - run: npm run lint
-      - run: npm test -- --watchAll=false --runInBand
+      - run: npm test
       - run: npm run build
